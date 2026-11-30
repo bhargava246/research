@@ -10,6 +10,7 @@ import { putFile, signedUrl, deleteFile } from '../lib/storage.js';
 import { settle } from '../services/split.js';
 import { balanceDue, createPaymentLink } from '../services/bookings.js';
 import { seatsAvailable } from '../services/seats.js';
+import { featureOn, requireFeature } from '../services/features.js';
 import type { Booking, Trip } from '../types.js';
 
 const DEFAULT_WAIVER = 'I confirm that the information I have provided is correct, that I am medically fit to travel, and that I accept the risks of group travel and the trip rules and cancellation policy shared by the organizer.';
@@ -33,7 +34,7 @@ export async function portalRoutes(app: FastifyInstance) {
     return {
       brand: tenant.brand, logoUrl: tenant.logoUrl, bookingStatus: booking.status, holdExpiresAt: booking.hold_expires_at,
       trip: { title: trip.title, destination: trip.destination, start_date: trip.start_date, end_date: trip.end_date, description: trip.description, pickup_points: trip.pickup_points, status: trip.status },
-      pickup: booking.pickup, seats: booking.seats, ...(ok ? { announcements: trip.announcements.slice(0, 20), contacts: { captain: trip.captainContact, emergency: trip.emergencyNumber } } : {}), confirmed: ok,
+      pickup: booking.pickup, seats: booking.seats, features: { expenses: featureOn(tenant, 'travelerExpenses') }, ...(ok ? { announcements: trip.announcements.slice(0, 20), contacts: { captain: trip.captainContact, emergency: trip.emergencyNumber } } : {}), confirmed: ok,
     };
   });
   app.get('/portal/itinerary', pre, async (req) => { // T-03
@@ -155,12 +156,14 @@ export async function portalRoutes(app: FastifyInstance) {
   // T-08 expenses
   app.get('/portal/people', pre, async (req) => {
     const { booking, trip } = await ctx(req); confirmed(booking);
+    await requireFeature(booking.tenant_id, 'travelerExpenses');
     const tv = await col.travelers().find({ trip_id: trip._id }).toArray();
     const bookings = new Map((await col.bookings().find({ trip_id: trip._id, status: 'confirmed' }).toArray()).map((b) => [String(b._id), b]));
     return { me: (await myTravelers(booking)).map((t) => String(t._id)), people: tv.filter((t) => bookings.has(String(t.booking_id))).map((t) => ({ id: t._id, name: t.name })) };
   });
   app.get('/portal/expenses', pre, async (req) => {
     const { booking, trip } = await ctx(req); confirmed(booking);
+    await requireFeature(booking.tenant_id, 'travelerExpenses');
     const [exps, tv, mine] = await Promise.all([col.expenses().find({ trip_id: trip._id, kind: 'shared' }).sort({ createdAt: -1 }).toArray(), col.travelers().find({ trip_id: trip._id }).toArray(), myTravelers(booking)]);
     const names = Object.fromEntries(tv.map((t) => [String(t._id), t.name]));
     const s = settle(exps.map((e) => ({ amount: e.amount, paid_by: String(e.paid_by), split_among: e.split_among.map(String) })));
@@ -168,6 +171,7 @@ export async function portalRoutes(app: FastifyInstance) {
   });
   app.post('/portal/expenses', pre, async (req) => { // UC-11
     const { booking, trip } = await ctx(req); confirmed(booking);
+    await requireFeature(booking.tenant_id, 'travelerExpenses');
     const b = bodyOf(req, z.object({ description: z.string().trim().min(1).max(150), amount: z.number().positive().max(1_000_000), paid_by: z.string(), split_among: z.array(z.string()).min(1).max(60) }));
     const mine = await myTravelers(booking);
     if (!mine.some((m) => String(m._id) === b.paid_by)) throw new HttpError(403, 'You can only add expenses paid by your own travelers');

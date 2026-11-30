@@ -14,7 +14,8 @@ const MOBILE_OWNER = ['/', '/inbox', '/leads', '/trips', '/whatsapp'];
 export default function Layout() {
   const { me, logout } = useAuth();
   const role = me!.user.role;
-  const nav = role === 'admin' ? ADMIN_NAV : role === 'captain' ? CAPTAIN_NAV : OWNER_NAV;
+  const features = me!.tenant?.settings?.features ?? {};
+  const nav = (role === 'admin' ? ADMIN_NAV : role === 'captain' ? CAPTAIN_NAV : OWNER_NAV).filter((n) => n[0] !== '/broadcasts' || features.broadcasts);
   const [unread, setUnread] = useState(0);
   useEffect(() => {
     if (role === 'admin') return;

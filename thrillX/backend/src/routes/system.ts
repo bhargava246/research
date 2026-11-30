@@ -100,11 +100,13 @@ export async function systemRoutes(app: FastifyInstance) {
   app.get('/admin/tenants', { preHandler: admin }, async () => {
     const [tenants, sessions, owners] = await Promise.all([col.tenants().find().sort({ createdAt: -1 }).toArray(), col.sessions().find({}, { projection: { authStateEnc: 0, qr: 0 } }).toArray(), col.users().find({ role: 'owner' }).toArray()]);
     const sm = new Map(sessions.map((s) => [String(s.tenant_id), s])), om = new Map(owners.map((o) => [String(o.tenant_id), o]));
-    return tenants.map((t) => ({ _id: t._id, name: t.name, brand: t.brand, plan: t.plan, suspended: !!t.suspended, createdAt: t.createdAt, botEnabled: t.settings.botEnabled, whatsapp_status: sm.get(String(t._id))?.status ?? 'disconnected', owner: om.get(String(t._id)) && { name: om.get(String(t._id))!.name, email: om.get(String(t._id))!.email, phone: om.get(String(t._id))!.phone } }));
+    return tenants.map((t) => ({ _id: t._id, name: t.name, brand: t.brand, plan: t.plan, suspended: !!t.suspended, features: { broadcasts: !!t.settings.features?.broadcasts, travelerExpenses: !!t.settings.features?.travelerExpenses, waitlist: !!t.settings.features?.waitlist }, bookingMode: t.settings.botBookingMode ?? 'review', createdAt: t.createdAt, botEnabled: t.settings.botEnabled, whatsapp_status: sm.get(String(t._id))?.status ?? 'disconnected', owner: om.get(String(t._id)) && { name: om.get(String(t._id))!.name, email: om.get(String(t._id))!.email, phone: om.get(String(t._id))!.phone } }));
   });
   app.put('/admin/tenants/:id', { preHandler: admin }, async (req) => {
-    const b = bodyOf(req, z.object({ plan: z.enum(['pilot', 'founding', 'standard']).optional(), suspended: z.boolean().optional() }));
-    await col.tenants().updateOne({ _id: oid((req.params as any).id) }, { $set: b }); return { ok: true };
+    const b = bodyOf(req, z.object({ plan: z.enum(['pilot', 'founding', 'standard']).optional(), suspended: z.boolean().optional(), features: z.object({ broadcasts: z.boolean().optional(), travelerExpenses: z.boolean().optional(), waitlist: z.boolean().optional() }).optional() }));
+    const { features, ...rest } = b; const set: Record<string, unknown> = { ...rest };
+    for (const [k, v] of Object.entries(features ?? {})) if (v !== undefined) set[`settings.features.${k}`] = v;
+    await col.tenants().updateOne({ _id: oid((req.params as any).id) }, { $set: set }); return { ok: true };
   });
   app.get('/admin/sessions', { preHandler: admin }, async () => {
     const [sessions, tenants] = await Promise.all([col.sessions().find({}, { projection: { authStateEnc: 0, qr: 0 } }).toArray(), col.tenants().find({}, { projection: { name: 1 } }).toArray()]);

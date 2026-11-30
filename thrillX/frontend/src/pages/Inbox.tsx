@@ -13,7 +13,7 @@ export default function Inbox() {
   const [sd, setSd] = useState(search); useEffect(() => { const t = setTimeout(() => setSearch(sd), 350); return () => clearTimeout(t); }, [sd]);
   return (
     <div>
-      <div className="row between mb"><h1>Inbox</h1><Simulator onSent={() => list.reload()} /></div>
+      <div className="row between mb"><h1>Inbox</h1>{import.meta.env.DEV && <Simulator onSent={() => list.reload()} />}</div>
       <div className="inbox">
         <div className={`pane list ${sel ? 'hide' : ''}`}>
           <div style={{ padding: 8 }}><input placeholder="Search name, number or keyword" value={sd} onChange={(e) => setSd(e.target.value)} />

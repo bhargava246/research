@@ -57,10 +57,11 @@ function Quick() {
 
 function BotSettings() {
   const s = useLoad(() => api.get('/settings'), []); const { run, busy } = useAction(); const [f, setF] = useState<any>(null);
-  useEffect(() => { if (s.data) setF({ botTone: s.data.settings.botTone, botLanguage: s.data.settings.botLanguage, greeting: s.data.settings.greeting, workingHours: s.data.settings.workingHours, holdingMessageMinutes: s.data.settings.holdingMessageMinutes }); }, [s.data]);
+  useEffect(() => { if (s.data) setF({ botTone: s.data.settings.botTone, botLanguage: s.data.settings.botLanguage, greeting: s.data.settings.greeting, workingHours: s.data.settings.workingHours, holdingMessageMinutes: s.data.settings.holdingMessageMinutes, botBookingMode: s.data.settings.botBookingMode ?? 'review' }); }, [s.data]);
   if (!f) return null;
   return <div className="card"><div className="grid g2"><Field label="Tone"><select value={f.botTone} onChange={(e) => setF({ ...f, botTone: e.target.value })}><option value="friendly">Friendly</option><option value="formal">Formal</option><option value="casual">Casual</option></select></Field>
     <Field label="Reply language"><select value={f.botLanguage} onChange={(e) => setF({ ...f, botLanguage: e.target.value })}><option value="auto">Match the traveler (English / Hindi / Hinglish)</option><option value="en">Always English</option><option value="hinglish">Always Hinglish</option><option value="hi">Always Hindi</option></select></Field></div>
+    <Field label="When a traveler wants to book"><select value={f.botBookingMode} onChange={(e) => setF({ ...f, botBookingMode: e.target.value })}><option value="review">Bot collects details, then my team confirms & sends the payment link (recommended for the first month)</option><option value="auto">Bot holds seats and sends the payment link by itself</option></select></Field>
     <Field label="Greeting message"><textarea value={f.greeting} onChange={(e) => setF({ ...f, greeting: e.target.value })} placeholder="Leave empty for the default greeting" /></Field>
     <Field label="Minutes before a 'please wait' message is sent on a handoff"><input type="number" min={1} max={240} value={f.holdingMessageMinutes} onChange={(e) => setF({ ...f, holdingMessageMinutes: Number(e.target.value) })} /></Field>
     <button className="btn primary" disabled={busy} onClick={() => run(async () => { await api.put('/settings', f); await s.reload(); }, 'Saved')}>Save</button></div>;

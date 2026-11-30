@@ -39,8 +39,16 @@ export function staff(...roles: Role[]) {
     const a = req.auth!;
     if (a.kind !== 'staff') throw new HttpError(403, 'Staff only');
     if (roles.length && !roles.includes(a.role)) throw new HttpError(403, 'Insufficient role');
-    const u = await col.users().findOne({ _id: a.userId }, { projection: { disabled: 1 } });
+    // Authorisation uses the CURRENT database state, not the (up to 15 min old) token claims,
+    // so role / trip-assignment changes and disabling take effect immediately.
+    const u = await col.users().findOne({ _id: a.userId }, { projection: { disabled: 1, role: 1, tripIds: 1, tenant_id: 1 } });
     if (!u || u.disabled) throw new HttpError(401, 'Account disabled');
+    if (roles.length && !roles.includes(u.role)) throw new HttpError(403, 'Insufficient role');
+    if (u.tenant_id) {
+      const t = await col.tenants().findOne({ _id: u.tenant_id }, { projection: { suspended: 1 } });
+      if (!t || t.suspended) throw new HttpError(403, 'Workspace suspended');
+    }
+    a.role = u.role; a.tripIds = (u.tripIds ?? []).map(String);
   };
 }
 /** Tenant-bound staff (owner/captain). Returns tenantId or throws. */
@@ -53,6 +61,15 @@ export const staffOf = (req: FastifyRequest): StaffAuth => {
   if (!req.auth || req.auth.kind !== 'staff') throw new HttpError(403, 'Staff only');
   return req.auth;
 };
+/** Pure rule: may this staff member open a conversation? Captains: assigned to them, or the customer is booked on one of their trips. */
+export function canAccessConversation(a: Pick<StaffAuth, 'role' | 'userId' | 'tripIds'>, conv: { assigned_to?: ObjectId | null }, customerTripIds: string[]): boolean {
+  if (a.role === 'owner') return true;
+  if (a.role !== 'captain') return false;
+  if (conv.assigned_to && String(conv.assigned_to) === String(a.userId)) return true;
+  return customerTripIds.some((t) => a.tripIds.includes(t));
+}
+export const isCaptain = (a: StaffAuth) => a.role === 'captain';
+
 /** Captains can only touch assigned trips; owners all. */
 export function assertTripAccess(a: StaffAuth, tripId: ObjectId | string) {
   if (a.role === 'owner') return;

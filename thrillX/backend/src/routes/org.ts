@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { col } from '../db.js';
-import { assertTripAccess, staff, staffOf, tenantOf } from '../auth.js';
+import { assertTripAccess, canAccessConversation, isCaptain, staff, staffOf, tenantOf } from '../auth.js';
 import { HttpError, normalizePhone, oid, tryOid } from '../lib/util.js';
 import { bodyOf, queryOf } from './helpers.js';
 import { audit } from '../lib/audit.js';
@@ -96,6 +96,11 @@ export async function orgRoutes(app: FastifyInstance) {
     const t = tenantOf(req);
     const c = await col.conversations().findOne({ _id: oid(req.params.id), tenant_id: t });
     if (!c) throw new HttpError(404, 'Conversation not found');
+    const a = staffOf(req);
+    if (a.role !== 'owner') { // captains: only conversations of travelers on their assigned trips (or assigned to them)
+      const trips = (await col.bookings().find({ tenant_id: t, customer_id: c.customer_id }, { projection: { trip_id: 1 } }).toArray()).map((b) => String(b.trip_id));
+      if (!canAccessConversation(a, c, trips)) throw new HttpError(403, 'Not your conversation');
+    }
     return c;
   }
   app.get('/inbox/:id', { preHandler: anyStaff }, async (req) => {
@@ -110,7 +115,7 @@ export async function orgRoutes(app: FastifyInstance) {
     const trips = await col.trips().find({ _id: { $in: [...leads.map((l) => l.trip_id), ...bookings.map((b) => b.trip_id)].filter(Boolean) as ObjectId[] } }, { projection: { title: 1, start_date: 1 } }).toArray();
     await col.conversations().updateOne({ _id: c._id }, { $set: { unread: 0 } });
     return {
-      conversation: c, customer, leads, bookings: bookings.map((b) => ({ ...b, portalToken: undefined })), trips,
+      conversation: c, customer, leads: isCaptain(staffOf(req)) ? [] : leads, bookings: bookings.map((b) => ({ ...b, portalToken: undefined, ...(isCaptain(staffOf(req)) ? { amount_paid: undefined, amount_total: undefined, amount_refunded: undefined } : {}) })), trips,
       messages: messages.map((m) => ({ ...m, mediaUrl: m.media_key ? signedUrl(m.media_key, 900, m.media_name) : undefined })),
     };
   });
@@ -144,7 +149,6 @@ export async function orgRoutes(app: FastifyInstance) {
     await col.conversations().updateOne({ _id: c._id }, { $push: { internalNotes: { by: staffOf(req).userId, text, at: new Date() } } });
     return { ok: true };
   });
-  app.post('/inbox/:id/resolve-question', { preHandler: owner }, async (req) => { await convOf(req); return { ok: true }; });
 
   // Quick replies (FR-INB-7)
   app.get('/quick-replies', { preHandler: anyStaff }, async (req) => col.templates().find({ tenant_id: tenantOf(req), kind: 'quick' }).toArray());
@@ -224,12 +228,12 @@ export async function orgRoutes(app: FastifyInstance) {
       botTone: z.enum(['friendly', 'formal', 'casual']).optional(), botLanguage: z.enum(['auto', 'en', 'hi', 'hinglish']).optional(), greeting: z.string().max(500).optional(),
       workingHours: z.object({ enabled: z.boolean(), start: z.number().min(0).max(23), end: z.number().min(0).max(24) }).optional(),
       holdMinutes: z.number().min(5).max(1440).optional(), dailyCap: z.number().min(1).max(1000).nullable().optional(), minGapMs: z.number().min(1000).max(60000).optional(),
-      alertEmail: z.string().email().optional().or(z.literal('')), holdingMessageMinutes: z.number().min(1).max(240).optional(),
+      alertEmail: z.string().email().optional().or(z.literal('')), holdingMessageMinutes: z.number().min(1).max(240).optional(), botBookingMode: z.enum(['auto', 'review']).optional(),
       gateway: z.object({ provider: z.enum(['mock', 'razorpay']), keyId: z.string().optional(), keySecret: z.string().optional(), webhookSecret: z.string().optional() }).optional(),
     }));
     const set: Record<string, unknown> = {};
     for (const k of ['name', 'brand', 'logoUrl'] as const) if (b[k] !== undefined) set[k] = b[k];
-    for (const k of ['botTone', 'botLanguage', 'greeting', 'workingHours', 'holdMinutes', 'dailyCap', 'minGapMs', 'alertEmail', 'holdingMessageMinutes'] as const) if (b[k] !== undefined) set[`settings.${k}`] = b[k];
+    for (const k of ['botTone', 'botLanguage', 'greeting', 'workingHours', 'holdMinutes', 'dailyCap', 'minGapMs', 'alertEmail', 'holdingMessageMinutes', 'botBookingMode'] as const) if (b[k] !== undefined) set[`settings.${k}`] = b[k];
     if (b.gateway) {
       set['settings.paymentGateway.provider'] = b.gateway.provider;
       if (b.gateway.keyId !== undefined) set['settings.paymentGateway.keyId'] = b.gateway.keyId;

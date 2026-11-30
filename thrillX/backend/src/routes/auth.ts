@@ -20,6 +20,7 @@ const normIdent = (s: string) => (isEmail(s) ? s.toLowerCase() : normalizePhone(
 export const defaultSettings = (): Tenant['settings'] => ({
   botEnabled: false, botTone: 'friendly', botLanguage: 'auto', greeting: '', workingHours: { enabled: false, start: 9, end: 21 }, holdMinutes: config.holdMinutes,
   paymentGateway: { provider: config.payment.provider }, onboarding: { whatsapp: false, trip: false, faq: false, testedBot: false, live: false }, holdingMessageMinutes: 10,
+  botBookingMode: 'review', features: { broadcasts: false, travelerExpenses: false, waitlist: false },
 });
 
 async function issueTokens(u: User) {
@@ -83,7 +84,9 @@ export async function authRoutes(app: FastifyInstance) {
     const a = staffOf(req);
     const u = await col.users().findOne({ _id: a.userId });
     const t = a.tenantId ? await col.tenants().findOne({ _id: a.tenantId }, { projection: { 'settings.paymentGateway.keySecretEnc': 0, 'settings.paymentGateway.webhookSecretEnc': 0 } }) : null;
-    return { user: u, tenant: t };
+    // Captains get only what the UI needs — never gateway keys, alert emails or billing data.
+    const safeTenant = t && a.role === 'captain' ? { _id: t._id, name: t.name, brand: t.brand, logoUrl: t.logoUrl, settings: { features: t.settings.features } } : t;
+    return { user: u, tenant: safeTenant };
   });
 
   // ---- Traveler magic link + phone OTP (FR-AUTH-5) ----

@@ -9,6 +9,7 @@ import { seatsAvailable } from '../services/seats.js';
 import { advanceDue, balanceDue, createBooking, createPaymentLink } from '../services/bookings.js';
 import { portalLink } from '../services/notify.js';
 import { upsertLeadStage } from '../services/leads.js';
+import { bookingMode, featureOn } from '../services/features.js';
 
 /**
  * Hybrid bot (SRS 8): rules + data decide WHAT to say (prices, seats, dates, bookings, payments);
@@ -47,6 +48,7 @@ function narrowByDate(text: string, trips: Trip[]): Trip[] {
   const byMonth = mi >= 0 ? trips.filter((t) => t.start_date.getMonth() === mi) : trips;
   return byMonth.length ? byMonth : trips;
 }
+const fullMsg = (tenant: Tenant, lang: Lang, t: Trip) => tr(featureOn(tenant, 'waitlist') ? 'full' : 'full_nowl', lang, tripVars(t));
 const pickList = (trips: Trip[]) => trips.map((t, i) => `${i + 1}. ${t.title} (${fmtRange(t)})`).join('\n');
 const adv = (t: Trip) => (t.advance_amount > 0 ? ` (advance ${money(t.advance_amount)})` : '');
 const pickups = (t: Trip) => t.pickup_points.map((p) => `${p.name}${p.time ? ' @ ' + p.time : ''}`).join(', ') || 'to be shared';
@@ -108,7 +110,7 @@ export async function runBot(inp: BotInput): Promise<BotReply> {
   const [trips, faqs] = await Promise.all([openTrips(tenant._id), col.faqs().find({ tenant_id: tenant._id }).toArray()]);
 
   // --- waitlist request for a full trip (FR-BK-5) ---
-  if (/\bwait\s?-?list\b/i.test(text)) {
+  if (featureOn(tenant, 'waitlist') && /\bwait\s?-?list\b/i.test(text)) {
     const t = (state?.tripId ? trips.find((x) => String(x._id) === state.tripId) : undefined) ?? matchTrips(text, trips)[0] ?? (trips.length === 1 ? trips[0] : undefined);
     if (t) {
       if (!inp.dryRun) await col.trips().updateOne({ _id: t._id, 'waitlist.customer_id': { $ne: customer._id } }, { $push: { waitlist: { customer_id: customer._id, seats: parseSeats(text) ?? 1, at: new Date() } } } as never);
@@ -218,14 +220,14 @@ async function tripAnswer(inp: BotInput, t: Trip, intent: Intent, lang: Lang, te
     }
     case 'availability_query': {
       await trackInterest(tenant._id, customer._id, t._id, inp.dryRun);
-      return mk([left > 0 ? tr('avail', lang, tripVars(t)) : tr('full', lang, tripVars(t))], intent, used, { log: { tool: tools } as BotLog, state: left > 0 ? null : { step: 'trip', tripId: String(t._id), updatedAt: new Date() } });
+      return mk([left > 0 ? tr('avail', lang, tripVars(t)) : fullMsg(tenant, lang, t)], intent, used, { log: { tool: tools } as BotLog, state: left > 0 || !featureOn(tenant, 'waitlist') ? null : { step: 'trip', tripId: String(t._id), updatedAt: new Date() } });
     }
     case 'price_query': {
       await trackInterest(tenant._id, customer._id, t._id, inp.dryRun);
       return mk([await compose(tr('price', lang, tripVars(t)))], intent, used, { log: { tool: tools } as BotLog });
     }
     case 'booking_request': {
-      if (left <= 0) return mk([tr('full', lang, tripVars(t))], intent, used, { state: { step: 'trip', tripId: String(t._id), updatedAt: new Date() } });
+      if (left <= 0) return mk([fullMsg(tenant, lang, t)], intent, used, { state: featureOn(tenant, 'waitlist') ? { step: 'trip', tripId: String(t._id), updatedAt: new Date() } : null });
       const seats = parseSeats(text);
       const st: BotState = { step: 'seats', tripId: String(t._id), updatedAt: new Date() };
       if (seats) return bookingStep(inp, { ...st, step: 'seats' }, String(seats), lang, [t], mk, true) as Promise<BotReply>;
@@ -268,7 +270,7 @@ async function bookingStep(inp: BotInput, st: BotState, text: string, lang: Lang
     const cand = Number.isInteger(n) && n >= 1 && n <= trips.length && text.trim().length <= 2 ? [trips[n - 1]] : narrowByDate(text, matchTrips(text, trips));
     if (cand.length !== 1) return null;
     trip = cand[0]; st = { ...st, tripId: String(trip._id), step: 'seats' };
-    if (seatsAvailable(trip) <= 0) return mk([tr('full', lang, tripVars(trip))], 'booking_request', [`trip:${trip._id}`], { state: st });
+    if (seatsAvailable(trip) <= 0) return mk([fullMsg(tenant, lang, trip)], 'booking_request', [`trip:${trip._id}`], { state: featureOn(tenant, 'waitlist') ? st : null });
     return mk([tr('ask_seats', lang, tripVars(trip))], 'booking_request', [`trip:${trip._id}`], { state: { ...st, step: 'seats', updatedAt: new Date() } });
   }
   if (!trip) return mk([tr('list_trips', lang, { list: pickList(trips) })], 'booking_request', [], { state: { step: 'trip', updatedAt: new Date() } });
@@ -300,6 +302,13 @@ async function bookingStep(inp: BotInput, st: BotState, text: string, lang: Lang
     if (!isYes(text)) return mk([tr('yesno', lang)], 'booking_request', used, { state: next({}) });
     const seats = st.seats ?? 1;
     if (dryRun) return mk(['[sandbox] A seat hold + payment link would be created here.'], 'booking_request', used, { state: null, log: { tool: ['create_booking_hold', 'create_payment_link'] } as BotLog });
+    if (bookingMode(tenant) === 'review') { // pilot default (SRS open question 7): a human confirms before any seat is held
+      const name = customer.name || st.name;
+      if (name && !customer.name) await col.customers().updateOne({ _id: customer._id }, { $set: { name } });
+      await upsertLeadStage(tenant._id, customer._id, { stage: 'engaged', tripId: trip._id, seats, pickup: st.pickup });
+      const total = trip.price * seats;
+      return { ...mk([tr('review_booking', lang, { name: name?.split(' ')[0] ?? '', title: trip.title, seats, pickup: st.pickup ?? 'to be shared', total: money(total) })], 'booking_request', used, { state: null, log: { tool: ['create_lead'] } as BotLog }), handoff: { reason: `Booking request for review: ${name ?? customer.phone}, ${seats} seat(s) on ${trip.title}, pickup ${st.pickup ?? '—'}, total ${money(total)}. Create the booking from Trip → Travelers → + Booking and send the payment link.`, sensitive: false } };
+    }
     // fixed-rule money path: no LLM involved
     if (st.name && !customer.name) await col.customers().updateOne({ _id: customer._id }, { $set: { name: st.name } });
     const cust = { ...customer, name: customer.name ?? st.name };
@@ -322,11 +331,11 @@ function askPickupOrConfirm(inp: BotInput, trip: Trip, st: BotState, lang: Lang,
   }
   return confirmStep(inp, trip, { ...st, pickup: st.pickup ?? trip.pickup_points[0]?.name }, lang, mk);
 }
-function confirmStep(_inp: BotInput, trip: Trip, st: BotState, lang: Lang, mk: any): BotReply {
+function confirmStep(inp: BotInput, trip: Trip, st: BotState, lang: Lang, mk: any): BotReply {
   const seats = st.seats ?? 1;
   const total = trip.price * seats;
   const due = trip.advance_amount > 0 ? Math.min(total, trip.advance_amount * seats) : total;
-  return mk([tr('confirm', lang, { title: trip.title, dates: fmtRange(trip), seats, pickup: st.pickup ?? 'to be shared', total: money(total), due: money(due) })], 'booking_request', [`trip:${trip._id}`], { state: { ...st, step: 'confirm' } });
+  return mk([tr(bookingMode(inp.tenant) === 'review' ? 'confirm_review' : 'confirm', lang, { title: trip.title, dates: fmtRange(trip), seats, pickup: st.pickup ?? 'to be shared', total: money(total), due: money(due) })], 'booking_request', [`trip:${trip._id}`], { state: { ...st, step: 'confirm' } });
 }
 
 export { advanceDue };

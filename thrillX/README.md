@@ -48,6 +48,9 @@ Defaults are `WA_PROVIDER=mock`, `PAYMENT_PROVIDER=mock`, `LLM_PROVIDER=none` (d
 | Email alerts | `SMTP_URL` + `npm i nodemailer` (otherwise alerts are logged). |
 | Production | `NODE_ENV=production`, set `JWT_SECRET`, `DATA_KEY`, `DEV_OTP_ECHO=false`. The server refuses to start otherwise. |
 
+## Pilot scope & access control
+See [`docs/PRODUCT_DECISIONS.md`](docs/PRODUCT_DECISIONS.md): Phase-2 features (broadcasts, traveler expenses, waitlist) are **off by default** and switched on per tenant in the platform-admin console; bot bookings default to **human review**; RBAC matrix included. The seeded demo workspace has everything switched on.
+
 ## Processes
 `ROLE=all|api|gateway|worker`. They communicate only through MongoDB (durable `inbound_queue`, `outbound_queue`, `gateway_commands`), so the gateway (long-lived sockets) can run as its own container and the API can scale or crash independently. One gateway instance must own all Baileys sessions (single active socket per tenant).
 

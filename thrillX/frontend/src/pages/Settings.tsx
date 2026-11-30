@@ -4,7 +4,7 @@ import { Async, Field, Tabs, useAction, useLoad } from '../ui';
 
 export default function Settings() {
   const [tab, setTab] = useState('org');
-  return <div><h1>Settings</h1><Tabs value={tab} onChange={setTab} tabs={[['org', 'Organization'], ['pay', 'Payments'], ['audit', 'Audit log'], ['plan', 'Plan']]} />{tab === 'org' && <Org />}{tab === 'pay' && <Pay />}{tab === 'audit' && <Audit />}{tab === 'plan' && <Plan />}</div>;
+  return <div><h1>Settings</h1><Tabs value={tab} onChange={setTab} tabs={[['org', 'Organization'], ['pay', 'Payments'], ['audit', 'Audit log']]} />{tab === 'org' && <Org />}{tab === 'pay' && <Pay />}{tab === 'audit' && <Audit />}</div>;
 }
 function useSettings() {
   const s = useLoad(() => api.get('/settings'), []); const { run, busy } = useAction();
@@ -35,8 +35,4 @@ function Pay() {
 function Audit() {
   const d = useLoad(() => api.get('/audit'), []);
   return <Async s={d}>{(rows) => <div className="tbl-wrap"><table><thead><tr><th>When</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{rows.map((r: any) => <tr key={r._id}><td>{dtt(r.timestamp)}</td><td>{r.action}</td><td>{r.entity} {r.entity_id?.slice(-6)}</td><td className="small muted">{r.meta ? JSON.stringify(r.meta).slice(0, 80) : ''}</td></tr>)}</tbody></table></div>}</Async>;
-}
-function Plan() {
-  const s = useLoad(() => api.get('/settings'), []);
-  return <Async s={s}>{(d) => <div className="card"><h3>Your plan: {d.plan}</h3><p className="small muted">Pilot is free for 30–60 days. Billing is managed by the TripDesk team during the pilot — contact us to switch to a founding-rate plan.</p></div>}</Async>;
 }

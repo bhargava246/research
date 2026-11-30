@@ -7,6 +7,8 @@ Legend: ✅ implemented · 🟡 partial / simplified · ⛔ not implemented (rea
 - **Mongo-backed queues** (`inbound_queue`, `outbound_queue`) instead of Redis/SQS: durable, retried, dead-lettered, zero extra infra on the free tier. Swap behind `worker/` if volume demands.
 - **React + Vite PWA** instead of Next.js: dashboard and portal are authenticated SPAs; no SEO need.
 
+> Pilot scoping, feature switches and the RBAC matrix are in [`PRODUCT_DECISIONS.md`](PRODUCT_DECISIONS.md). Features marked ✅ below that are Phase 2 (broadcasts, waitlist, traveler expenses) are built but off by default.
+
 ## Functional requirements
 | Area | Status | Notes |
 |---|---|---|

@@ -30,7 +30,7 @@ function Join({ token, lang, setLang, onDone }: { token: string; lang: PLang; se
 
 function Shell({ lang, setLang, token }: { lang: PLang; setLang: (l: PLang) => void; token: string }) {
   const { api: A } = useP(); const trip = useLoad(() => A.get('/portal/trip'), [token]);
-  const nav: [string, string, string][] = [['', '🏠', t('home', lang)], ['itinerary', '🗺️', t('itinerary', lang)], ['booking', '💳', t('booking', lang)], ['details', '📝', t('details', lang)], ['room', '🛏️', t('room', lang)], ['photos', '📷', t('photos', lang)], ['expenses', '🧾', t('expenses', lang)], ['help', '❓', t('help', lang)]];
+  const nav = ([['', '🏠', t('home', lang)], ['itinerary', '🗺️', t('itinerary', lang)], ['booking', '💳', t('booking', lang)], ['details', '📝', t('details', lang)], ['room', '🛏️', t('room', lang)], ['photos', '📷', t('photos', lang)], ['expenses', '🧾', t('expenses', lang)], ['help', '❓', t('help', lang)]] as [string, string, string][]).filter((n) => n[0] !== 'expenses' || trip.data?.features?.expenses);
   return <div className="portal">
     <div className="row between mb"><strong>{trip.data?.brand ?? ''}</strong><div className="row"><button className="btn sm" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}>{lang === 'en' ? 'हिंदी' : 'English'}</button><button className="btn sm ghost" onClick={() => { travelerSession.clear(token); location.reload(); }}>↪</button></div></div>
     <Async s={trip}>{(tr) => <Routes>

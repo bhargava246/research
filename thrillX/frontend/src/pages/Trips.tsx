@@ -14,7 +14,7 @@ export default function Trips() {
           <div className="card" key={t._id}><div className="row between"><Link to={`/trips/${t._id}`}><h3>{t.title}</h3></Link><Status s={t.status} /></div>
             <div className="small muted">{t.destination} · {dt(t.start_date)} → {dt(t.end_date)}</div>
             <div className="bar mt"><i style={{ width: `${Math.min(100, (filled / t.seats_total) * 100)}%` }} /></div>
-            <div className="row between small mt"><span>{filled}/{t.seats_total} seats ({t.seats_held} held)</span><span>{inr(t.price)} · rev {inr(t.revenue)}</span></div>
+            <div className="row between small mt"><span>{filled}/{t.seats_total} seats ({t.seats_held} held)</span><span>{inr(t.price)}{t.revenue != null && ` · rev ${inr(t.revenue)}`}</span></div>
             <div className="row mt"><Link className="btn sm" to={`/trips/${t._id}`}>Open</Link>{owner && <><Link className="btn sm" to={`/trips/${t._id}/edit`}>Edit</Link>
               <button className="btn sm" onClick={() => run(async () => { const d = await api.post(`/trips/${t._id}/duplicate`); nav(`/trips/${d._id}/edit`); }, 'Duplicated as draft')}>Duplicate</button></>}
               {!t.published && <span className="badge warn">bot can't see this</span>}</div></div>); })}</div>)}</Async>

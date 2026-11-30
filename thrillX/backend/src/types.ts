@@ -13,6 +13,10 @@ export interface Tenant {
     paymentGateway: { provider: 'mock' | 'razorpay'; keyId?: string; keySecretEnc?: string; webhookSecretEnc?: string };
     onboarding: { whatsapp: boolean; trip: boolean; faq: boolean; testedBot: boolean; live: boolean };
     holdingMessageMinutes: number;
+    /** 'review' = bot collects details then hands the booking to a human; 'auto' = bot creates the hold + payment link */
+    botBookingMode: 'auto' | 'review';
+    /** Phase-2 features, switched on per tenant by the platform admin once the core loop is proven */
+    features: { broadcasts: boolean; travelerExpenses: boolean; waitlist: boolean };
   };
 }
 export interface User {

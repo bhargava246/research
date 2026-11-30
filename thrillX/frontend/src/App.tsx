@@ -44,7 +44,7 @@ export default function App() {
                 <Route path="trips/new" element={<TripForm />} />
                 <Route path="trips/:id/edit" element={<TripForm />} />
                 <Route path="customers" element={<Customers />} />
-                <Route path="broadcasts" element={<Broadcasts />} />
+                {me?.tenant?.settings?.features?.broadcasts && <Route path="broadcasts" element={<Broadcasts />} />}
                 <Route path="bot" element={<Bot />} />
                 <Route path="analytics" element={<Analytics />} />
                 <Route path="team" element={<Team />} />

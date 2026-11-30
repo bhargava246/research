@@ -13,6 +13,7 @@ import { renderTemplate, DEFAULT_TEMPLATES } from '../services/templates.js';
 import { baseVars } from '../services/notify.js';
 import { upsertCustomer } from '../services/messaging.js';
 import { upsertLeadStage } from '../services/leads.js';
+import { requireFeature } from '../services/features.js';
 
 const owner = staff('owner');
 
@@ -113,6 +114,7 @@ export async function crmRoutes(app: FastifyInstance) {
   }
   app.post('/broadcasts/preview', { preHandler: owner }, async (req) => {
     const t = tenantOf(req);
+    await requireFeature(t, 'broadcasts');
     const b = bodyOf(req, z.object({ audience: audienceSchema, body: z.string().min(1).max(1000), tripId: z.string().optional() }));
     const [tenant, session, recipients] = await Promise.all([col.tenants().findOne({ _id: t }), col.sessions().findOne({ tenant_id: t }), audience(t, b.audience)]);
     const sentToday = session && session.daily_date === istDateKey() ? session.daily_sent : 0;
@@ -124,6 +126,7 @@ export async function crmRoutes(app: FastifyInstance) {
   });
   app.post('/broadcasts', { preHandler: owner }, async (req) => {
     const t = tenantOf(req);
+    await requireFeature(t, 'broadcasts');
     const b = bodyOf(req, z.object({ name: z.string().min(1).max(80), audience: audienceSchema, body: z.string().min(1).max(1000), tripId: z.string().optional(), send_at: z.coerce.date().optional() }));
     const [tenant, session, recipients] = await Promise.all([col.tenants().findOne({ _id: t }), col.sessions().findOne({ tenant_id: t }), audience(t, b.audience)]);
     if (!recipients.length) throw new HttpError(400, 'No eligible recipients (opted-in, not opted-out)');
@@ -146,11 +149,12 @@ export async function crmRoutes(app: FastifyInstance) {
   });
   app.get('/broadcasts', { preHandler: owner }, async (req) => {
     const t = tenantOf(req);
+    await requireFeature(t, 'broadcasts');
     const bs = await col.broadcasts().find({ tenant_id: t }).sort({ createdAt: -1 }).limit(50).toArray();
     const stats = await col.scheduled().aggregate([{ $match: { broadcast_id: { $in: bs.map((b) => b._id) } } }, { $group: { _id: { b: '$broadcast_id', s: '$status' }, n: { $sum: 1 } } }]).toArray();
     return bs.map((b) => ({ ...b, stats: Object.fromEntries(stats.filter((s) => String(s._id.b) === String(b._id)).map((s) => [s._id.s, s.n])) }));
   });
-  app.get('/broadcasts/optouts', { preHandler: owner }, async (req) => col.customers().find({ tenant_id: tenantOf(req), opted_out: true }, { projection: { name: 1, phone: 1 } }).toArray());
+  app.get('/broadcasts/optouts', { preHandler: owner }, async (req) => { await requireFeature(tenantOf(req), 'broadcasts'); return col.customers().find({ tenant_id: tenantOf(req), opted_out: true }, { projection: { name: 1, phone: 1 } }).toArray(); });
   app.get('/delivery-log', { preHandler: owner }, async (req) => {
     const t = tenantOf(req);
     const [msgs, queue] = await Promise.all([

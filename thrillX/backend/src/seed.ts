@@ -14,7 +14,7 @@ let user = await col.users().findOne({ email });
 let tenantId = user?.tenant_id;
 if (!tenantId) {
   tenantId = new ObjectId();
-  const settings = defaultSettings(); settings.botEnabled = true; settings.greeting = 'Hi! 👋 Welcome to Thrillex. Ask me about our upcoming trips, prices and seats.';
+  const settings = defaultSettings(); settings.botEnabled = true; settings.botBookingMode = 'auto'; settings.features = { broadcasts: true, travelerExpenses: true, waitlist: true }; settings.greeting = 'Hi! 👋 Welcome to Thrillex. Ask me about our upcoming trips, prices and seats.';
   await col.tenants().insertOne({ _id: tenantId, name: 'Thrillex (demo)', brand: 'Thrillex', plan: 'pilot', whatsapp_status: 'disconnected', createdAt: new Date(), settings });
   user = { _id: new ObjectId(), tenant_id: tenantId, name: 'Demo Owner', email, role: 'owner', tripIds: [], createdAt: new Date() };
   await col.users().insertOne(user);

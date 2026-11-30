@@ -193,6 +193,8 @@ export async function transferBooking(b: Booking, toTripId: ObjectId) {
 export async function notifyWaitlist(tripId: ObjectId) {
   const trip = await col.trips().findOne({ _id: tripId });
   if (!trip || trip.status !== 'open') return;
+  const tn = await col.tenants().findOne({ _id: trip.tenant_id }, { projection: { settings: 1 } });
+  if (!tn?.settings.features?.waitlist) return;
   let avail = seatsAvailable(trip);
   const tenant = await col.tenants().findOne({ _id: trip.tenant_id });
   if (!tenant) return;

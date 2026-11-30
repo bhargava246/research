@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { col } from '../db.js';
-import { assertTripAccess, staff, staffOf, tenantOf } from '../auth.js';
+import { assertTripAccess, isCaptain, staff, staffOf, tenantOf } from '../auth.js';
+import { requireFeature } from '../services/features.js';
 import { HttpError, oid, fmtDate } from '../lib/util.js';
 import { bodyOf, queryOf, readUpload } from './helpers.js';
 import { token, decrypt, maskId } from '../lib/crypto.js';
@@ -70,7 +71,8 @@ export async function tripRoutes(app: FastifyInstance) {
     const trips = await col.trips().find({ tenant_id: t, ...(a.role === 'captain' ? { _id: { $in: a.tripIds.map((x) => new ObjectId(x)) } } : {}) }).sort({ start_date: -1 }).toArray();
     const rev = await col.payments().aggregate([{ $match: { tenant_id: t, status: 'paid' } }, { $group: { _id: '$trip_id', revenue: { $sum: '$amount' } } }]).toArray();
     const rm = new Map(rev.map((r) => [String(r._id), r.revenue as number]));
-    return trips.map((tr) => ({ ...tr, seats_available: seatsAvailable(tr), revenue: rm.get(String(tr._id)) ?? 0 }));
+    const cap = isCaptain(a);
+    return trips.map((tr) => ({ ...tr, seats_available: seatsAvailable(tr), revenue: cap ? undefined : rm.get(String(tr._id)) ?? 0, portalCode: undefined }));
   });
   app.post('/trips', { preHandler: owner }, async (req) => {
     const t = tenantOf(req);
@@ -100,7 +102,7 @@ export async function tripRoutes(app: FastifyInstance) {
       { key: 'rooms', label: 'Rooms allocated & published', done: trip.roomsPublished && confirmedTravelers.every((t) => roomed.has(String(t._id))) },
       { key: 'captain', label: 'Captain contact set', done: !!trip.captainContact },
     ];
-    return { trip: { ...trip, seats_available: seatsAvailable(trip), itineraryDocUrl: trip.itineraryDocKey ? signedUrl(trip.itineraryDocKey, 600, trip.itineraryDocName) : undefined, portalCode: undefined }, stats: { revenue, refunded, outstanding, bookings: active.length, travelers: confirmedTravelers.length, pendingDocs: docs.filter((d) => d.status === 'pending').length }, readiness };
+    return { trip: { ...trip, seats_available: seatsAvailable(trip), itineraryDocUrl: trip.itineraryDocKey ? signedUrl(trip.itineraryDocKey, 600, trip.itineraryDocName) : undefined, portalCode: undefined }, stats: isCaptain(staffOf(req)) ? { bookings: active.length, travelers: confirmedTravelers.length, pendingDocs: docs.filter((d) => d.status === 'pending').length } : { revenue, refunded, outstanding, bookings: active.length, travelers: confirmedTravelers.length, pendingDocs: docs.filter((d) => d.status === 'pending').length }, readiness: isCaptain(staffOf(req)) ? readiness.filter((r) => r.key !== 'payments') : readiness };
   });
   app.put('/trips/:id', { preHandler: owner }, async (req) => {
     const trip = await loadTrip(req);
@@ -186,7 +188,7 @@ export async function tripRoutes(app: FastifyInstance) {
   app.delete('/scheduled/:id', { preHandler: owner }, async (req) => { await col.scheduled().updateOne({ _id: oid((req.params as any).id), tenant_id: tenantOf(req), status: 'pending' }, { $set: { status: 'cancelled' } }); return { ok: true }; });
 
   // ---------- Bookings ----------
-  app.get('/trips/:id/bookings', { preHandler: anyStaff }, async (req) => {
+  app.get('/trips/:id/bookings', { preHandler: owner }, async (req) => {
     const trip = await loadTrip(req);
     const bookings = await col.bookings().find({ trip_id: trip._id }).sort({ createdAt: -1 }).toArray();
     const cs = new Map((await col.customers().find({ _id: { $in: bookings.map((b) => b.customer_id) } }).toArray()).map((c) => [String(c._id), c]));
@@ -201,7 +203,7 @@ export async function tripRoutes(app: FastifyInstance) {
     await audit(trip.tenant_id, staffOf(req).userId, 'booking.create', 'booking', String(booking._id));
     return { ...booking, portalLink: portalLink(booking) };
   });
-  app.get('/bookings/:id', { preHandler: anyStaff }, async (req) => {
+  app.get('/bookings/:id', { preHandler: owner }, async (req) => {
     const b = await loadBooking(req);
     const [customer, trip, payments, refunds, travelers] = await Promise.all([col.customers().findOne({ _id: b.customer_id }), col.trips().findOne({ _id: b.trip_id }), col.payments().find({ booking_id: b._id }).sort({ createdAt: -1 }).toArray(), col.refunds().find({ booking_id: b._id }).toArray(), col.travelers().find({ booking_id: b._id }).toArray()]);
     return {
@@ -265,13 +267,15 @@ export async function tripRoutes(app: FastifyInstance) {
     await audit(b.tenant_id, staffOf(req).userId, 'booking.transfer', 'booking', String(b._id), { to: tripId }); return { ok: true };
   });
   app.post('/bookings/:id/release-hold', { preHandler: owner }, async (req) => { const b = await loadBooking(req); return { released: await expireHold(b, false) }; });
-  app.get('/trips/:id/waitlist', { preHandler: anyStaff }, async (req) => {
+  app.get('/trips/:id/waitlist', { preHandler: owner }, async (req) => {
     const trip = await loadTrip(req);
+    await requireFeature(trip.tenant_id, 'waitlist');
     const cs = new Map((await col.customers().find({ _id: { $in: trip.waitlist.map((w) => w.customer_id) } }).toArray()).map((c) => [String(c._id), c]));
     return trip.waitlist.map((w) => ({ ...w, customer: cs.get(String(w.customer_id)) }));
   });
   app.post('/trips/:id/waitlist', { preHandler: owner }, async (req) => { // FR-BK-5
     const trip = await loadTrip(req);
+    await requireFeature(trip.tenant_id, 'waitlist');
     const b = bodyOf(req, z.object({ name: z.string().optional(), phone: z.string().min(8), seats: z.number().int().min(1).max(20).default(1) }));
     const c = await upsertCustomer(trip.tenant_id, b.phone, b.name);
     await col.trips().updateOne({ _id: trip._id, 'waitlist.customer_id': { $ne: c._id } }, { $push: { waitlist: { customer_id: c._id, seats: b.seats, at: new Date() } } } as never);
@@ -279,7 +283,7 @@ export async function tripRoutes(app: FastifyInstance) {
   });
 
   // ---------- Payments ledger (S-08 Payments) ----------
-  app.get('/trips/:id/payments', { preHandler: anyStaff }, async (req) => {
+  app.get('/trips/:id/payments', { preHandler: owner }, async (req) => {
     const trip = await loadTrip(req);
     const [pays, refunds, bookings] = await Promise.all([col.payments().find({ trip_id: trip._id }).sort({ createdAt: -1 }).toArray(), col.refunds().find({ trip_id: trip._id }).toArray(), col.bookings().find({ trip_id: trip._id }).toArray()]);
     const cs = new Map((await col.customers().find({ _id: { $in: bookings.map((b) => b.customer_id) } }).toArray()).map((c) => [String(c._id), c]));
@@ -293,7 +297,7 @@ export async function tripRoutes(app: FastifyInstance) {
   });
 
   // ---------- Manifest (S-08 Travelers) ----------
-  async function manifest(tripId: ObjectId) {
+  async function manifest(tripId: ObjectId, redact = false) {
     const [bookings, travelers, docs, rooms] = await Promise.all([col.bookings().find({ trip_id: tripId, status: { $in: ['confirmed', 'held'] } }).toArray(), col.travelers().find({ trip_id: tripId }).toArray(), col.documents().find({ trip_id: tripId }).toArray(), col.rooms().find({ trip_id: tripId }).toArray()]);
     const bm = new Map(bookings.map((b) => [String(b._id), b]));
     const cs = new Map((await col.customers().find({ _id: { $in: bookings.map((b) => b.customer_id) } }).toArray()).map((c) => [String(c._id), c]));
@@ -304,7 +308,7 @@ export async function tripRoutes(app: FastifyInstance) {
       const docStatus = !myDocs.length ? 'missing' : myDocs.some((d) => d.status === 'rejected') ? 'rejected' : myDocs.every((d) => d.status === 'verified') ? 'verified' : 'pending';
       return {
         travelerId: t._id, bookingId: b._id, name: t.name, age: t.age, gender: t.gender, phone: t.phone ?? cs.get(String(b.customer_id))?.phone, bookingStatus: b.status,
-        paid: b.amount_paid, total: b.amount_total, balance: balanceDue(b), payStatus: b.status === 'held' ? 'held' : balanceDue(b) === 0 ? 'paid' : b.amount_paid > 0 ? 'partial' : 'unpaid',
+        paid: redact ? undefined : b.amount_paid, total: redact ? undefined : b.amount_total, balance: redact ? undefined : balanceDue(b), payStatus: b.status === 'held' ? 'held' : balanceDue(b) === 0 ? 'paid' : b.amount_paid > 0 ? 'partial' : 'unpaid',
         docStatus, detailsComplete: t.detailsComplete, emergencyContact: t.emergency_contact, dietary: t.dietary_notes, medical: t.medical_notes, idType: t.id_type, idMasked: t.id_number_enc ? maskId(decrypt(t.id_number_enc)) : '',
         waiver: !!t.waiver_accepted_at, room: room?.name, pickup: b.pickup,
       };
@@ -313,7 +317,7 @@ export async function tripRoutes(app: FastifyInstance) {
   app.get('/trips/:id/manifest', { preHandler: anyStaff }, async (req, reply) => {
     const trip = await loadTrip(req);
     const q = queryOf(req, z.object({ format: z.enum(['json', 'csv']).default('json') }));
-    const rows = await manifest(trip._id);
+    const rows = await manifest(trip._id, isCaptain(staffOf(req)));
     if (q.format === 'csv') {
       await audit(trip.tenant_id, staffOf(req).userId, 'export.manifest', 'trip', String(trip._id));
       return sendCsv(reply, `manifest-${trip.title}.csv`, toCsv(rows.map((r) => ({ Name: r.name, Age: r.age, Gender: r.gender, Phone: r.phone, Pickup: r.pickup, Paid: r.paid, Balance: r.balance, 'Pay status': r.payStatus, Documents: r.docStatus, Room: r.room, 'Emergency contact': r.emergencyContact ? `${r.emergencyContact.name} ${r.emergencyContact.phone}` : '', Dietary: r.dietary, Medical: r.medical, 'ID type': r.idType, 'ID (masked)': r.idMasked }))));
@@ -327,7 +331,8 @@ export async function tripRoutes(app: FastifyInstance) {
     const [b, docs] = await Promise.all([col.bookings().findOne({ _id: t.booking_id }), col.documents().find({ traveler_id: t._id }).toArray()]);
     const customer = b && (await col.customers().findOne({ _id: b.customer_id }));
     await audit(t.tenant_id, staffOf(req).userId, 'traveler.view_id', 'traveler', String(t._id));
-    return { traveler: { ...t, id_number_enc: undefined, id_number: t.id_number_enc ? decrypt(t.id_number_enc) : undefined }, booking: b, customer, documents: docs.map((d) => ({ ...d, url: signedUrl(d.file_key, 300, d.file_name) })) };
+    const cap = isCaptain(staffOf(req));
+    return { traveler: { ...t, id_number_enc: undefined, id_number: t.id_number_enc ? decrypt(t.id_number_enc) : undefined }, booking: b && { _id: b._id, status: b.status, seats: b.seats, pickup: b.pickup, ...(cap ? {} : { amount_total: b.amount_total, amount_paid: b.amount_paid }) }, customer: customer && { _id: customer._id, name: customer.name, phone: customer.phone }, documents: docs.map((d) => ({ ...d, url: signedUrl(d.file_key, 300, d.file_name) })) };
   });
 
   // ---------- Documents (FR-DOC) ----------
@@ -375,7 +380,7 @@ export async function tripRoutes(app: FastifyInstance) {
   // ---------- Rooms (FR-ROOM) ----------
   app.get('/trips/:id/rooms', { preHandler: anyStaff }, async (req) => {
     const trip = await loadTrip(req);
-    const [rooms, mf] = await Promise.all([col.rooms().find({ trip_id: trip._id }).sort({ name: 1 }).toArray(), manifest(trip._id)]);
+    const [rooms, mf] = await Promise.all([col.rooms().find({ trip_id: trip._id }).sort({ name: 1 }).toArray(), manifest(trip._id, true)]);
     const tm = new Map(mf.map((m) => [String(m.travelerId), m]));
     const assigned = new Set(rooms.flatMap((r) => r.occupants.map(String)));
     const view = rooms.map((r) => {
@@ -443,7 +448,7 @@ export async function tripRoutes(app: FastifyInstance) {
     const costs = exps.filter((e) => e.kind === 'trip_cost');
     const revenue = (await col.payments().find({ trip_id: trip._id, status: 'paid' }).toArray()).reduce((a, p) => a + p.amount, 0);
     const byCat: Record<string, number> = {}; for (const c of costs) byCat[c.category ?? 'other'] = (byCat[c.category ?? 'other'] ?? 0) + c.amount;
-    return { expenses: exps, names, settlement: s, tripCosts: { total: costs.reduce((a, e) => a + e.amount, 0), byCategory: byCat, revenue, margin: revenue - costs.reduce((a, e) => a + e.amount, 0) } };
+    return { expenses: exps, names, settlement: s, tripCosts: { total: costs.reduce((a, e) => a + e.amount, 0), byCategory: byCat, ...(isCaptain(staffOf(req)) ? {} : { revenue, margin: revenue - costs.reduce((a, e) => a + e.amount, 0) }) } };
   });
   app.post('/trips/:id/expenses', { preHandler: anyStaff }, async (req) => {
     const trip = await loadTrip(req);
