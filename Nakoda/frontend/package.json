@@ -1,0 +1,13 @@
+{
+  "name": "rateorder-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "RateOrder Bot dashboard (static SPA, no build step)",
+  "scripts": {
+    "start": "node scripts/serve.js",
+    "dev": "node --watch scripts/serve.js",
+    "check": "node scripts/check.js",
+    "build": "node scripts/write-config.js"
+  }
+}
