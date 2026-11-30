@@ -1,0 +1,15 @@
+import { useState } from 'react';
+import { api, inr } from '../api';
+import { Async, Stat, useLoad } from '../ui';
+
+const pct = (n: number | null | undefined) => (n == null ? '—' : `${Math.round(n * 100)}%`);
+export default function Analytics() {
+  const [days, setDays] = useState(30); const d = useLoad(() => api.get(`/analytics/overview?days=${days}`), [days]);
+  return <div className="col"><div className="row between"><h1>Analytics</h1><select style={{ width: 150 }} value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Range"><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select></div>
+    <Async s={d}>{(a) => { const maxF = Math.max(1, a.funnel.enquiries); const maxR = Math.max(1, ...a.revenueByTrip.map((r: any) => r.revenue)); const maxT = Math.max(1, ...a.responseTrend.map((r: any) => r.avgSec)); return <>
+      <div className="grid g4"><Stat label="Enquiry → booking" value={pct(a.funnel.conversion)} /><Stat label="Median first response" value={a.medianResponseSec == null ? '—' : `${Math.round(a.medianResponseSec)}s`} sub={`${pct(a.within60)} within 60s`} /><Stat label="Bot containment" value={pct(a.bot.containment)} sub={`${a.bot.handoffs} handoffs / ${a.bot.conversations} chats`} /><Stat label="Bot replies" value={a.bot.replies} /></div>
+      <div className="grid g2"><div className="card"><h3>Funnel</h3>{[['Enquiries', a.funnel.enquiries], ['Engaged', a.funnel.engaged], ['Booked', a.funnel.booked]].map(([l, v]) => <div key={l as string} className="mt"><div className="row between small"><span>{l}</span><b>{v}</b></div><div className="bar"><i style={{ width: `${((v as number) / maxF) * 100}%` }} /></div></div>)}</div>
+        <div className="card"><h3>Revenue by trip</h3>{!a.revenueByTrip.length ? <p className="muted small">No revenue in this period.</p> : a.revenueByTrip.map((r: any) => <div key={r.trip} className="mt"><div className="row between small"><span>{r.trip}</span><b>{inr(r.revenue)}</b></div><div className="bar"><i style={{ width: `${(r.revenue / maxR) * 100}%` }} /></div></div>)}</div></div>
+      <div className="grid g2"><div className="card"><h3>Response time trend (avg seconds)</h3>{!a.responseTrend.length ? <p className="muted small">No data yet.</p> : <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 120, marginTop: 10 }} role="img" aria-label="Response time per day">{a.responseTrend.map((r: any) => <div key={r.date} title={`${r.date}: ${r.avgSec}s`} style={{ flex: 1, background: 'var(--brand)', height: `${Math.max(4, (r.avgSec / maxT) * 100)}%`, borderRadius: 3 }} />)}</div>}</div>
+        <div className="card"><h3>Lead sources</h3>{!a.sources.length ? <p className="muted small">No leads yet.</p> : <table><tbody>{a.sources.map((s: any) => <tr key={s.source}><td>{s.source}</td><td>{s.leads} leads</td><td>{s.booked} booked</td><td>{pct(s.conversion)}</td></tr>)}</tbody></table>}<p className="small muted">Tip: ask “how did you find us?” or share links with a code like “ref:reel1” — it is captured automatically.</p></div></div></>; }}</Async></div>;
+}
